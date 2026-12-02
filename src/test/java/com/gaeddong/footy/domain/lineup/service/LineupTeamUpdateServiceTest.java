@@ -217,6 +217,20 @@ class LineupTeamUpdateServiceTest {
     }
 
     @Test
+    void 언랭크_선수를_옮겨도_합계에는_더하지_않는다() {
+        // 선수2는 실력이 없는 언랭크다(D-43)
+        ReflectionTestUtils.setField(m2.getGamePlayer(), "skillLevel", null);
+        givenTeams();
+
+        lineupService.updateTeams(HOST_ID, GAME_ID, List.of(
+                assign(TEAM_A_ID, 1L, 3L, 5L), assign(TEAM_B_ID, 2L, 4L)));
+
+        // A: 9 + 8 (후보 선수5는 제외), B: 4 (언랭크 선수2는 제외)
+        assertThat(teamA.getTotalSkill()).isEqualTo(17);
+        assertThat(teamB.getTotalSkill()).isEqualTo(4);
+    }
+
+    @Test
     void 선발만_남은_팀과_후보만_남은_팀의_합계를_계산한다() {
         givenTeams();
 

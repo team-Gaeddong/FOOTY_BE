@@ -33,7 +33,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 경기 후 선수 평점(D-41).
+ * 경기 후 평가: 실력(필수)과 평점(선택)(D-41, D-43).
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -59,7 +59,7 @@ class PlayerRatingApiTest {
     private AccessTokenBlacklistRepository blacklistRepository;
 
     @Test
-    void 파티장은_종료된_경기의_선수들에게_평점을_주고_조회한다() throws Exception {
+    void 파티장은_종료된_경기의_선수들에게_실력과_평점을_주고_조회한다() throws Exception {
         Member host = saveMember("host");
         Game game = saveGame(host, GameStatus.FINISHED);
         join(game, host);
@@ -67,49 +67,91 @@ class PlayerRatingApiTest {
         GamePlayer second = join(game, saveMember("second"));
         GamePlayer unrated = join(game, saveMember("unrated"));
 
-        rate(game, host, "[{\"gamePlayerId\":" + first.getId() + ",\"rating\":7.5},"
-                + "{\"gamePlayerId\":" + second.getId() + ",\"rating\":10}]")
+        rate(game, host, "[{\"gamePlayerId\":" + first.getId() + ",\"skillLevel\":7,\"rating\":7.5},"
+                + "{\"gamePlayerId\":" + second.getId() + ",\"skillLevel\":9,\"rating\":10}]")
                 .andExpect(status().isNoContent());
 
-        // 파티장 본인은 평점 대상이 아니라 목록에 없다
+        // 파티장 본인은 평가 대상이 아니라 목록에 없다
         list(game, host)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.gameId").value(game.getId()))
                 .andExpect(jsonPath("$.players", hasSize(3)))
                 .andExpect(jsonPath("$.players[0].gamePlayerId").value(first.getId()))
                 .andExpect(jsonPath("$.players[0].name").value("first"))
+                .andExpect(jsonPath("$.players[0].skillLevel").value(7))
                 .andExpect(jsonPath("$.players[0].rating").value(7.5))
+                .andExpect(jsonPath("$.players[1].skillLevel").value(9))
                 .andExpect(jsonPath("$.players[1].rating").value(10.0))
                 .andExpect(jsonPath("$.players[2].gamePlayerId").value(unrated.getId()))
+                .andExpect(jsonPath("$.players[2].skillLevel").isEmpty())
                 .andExpect(jsonPath("$.players[2].rating").isEmpty());
 
-        // 실력(skill_level)과 별개의 값이다
-        assertThat(gamePlayerRepository.findById(first.getId()).orElseThrow().getSkillLevel()).isNull();
+        // 경기 후 실력은 그 경기의 실력(skill_level)이 된다
+        assertThat(gamePlayerRepository.findById(first.getId()).orElseThrow().getSkillLevel()).isEqualTo(7);
     }
 
     @Test
-    void 다시_보내면_평점을_덮어쓴다() throws Exception {
+    void 평점은_빼고_실력만_줄_수_있다() throws Exception {
         Member host = saveMember("host");
         Game game = saveGame(host, GameStatus.FINISHED);
         GamePlayer player = join(game, saveMember("player"));
 
-        rate(game, host, "[{\"gamePlayerId\":" + player.getId() + ",\"rating\":3.0}]")
-                .andExpect(status().isNoContent());
-        rate(game, host, "[{\"gamePlayerId\":" + player.getId() + ",\"rating\":8.5}]")
+        rate(game, host, "[{\"gamePlayerId\":" + player.getId() + ",\"skillLevel\":4}]")
                 .andExpect(status().isNoContent());
 
-        assertThat(gamePlayerRepository.findById(player.getId()).orElseThrow().getRating())
-                .isEqualByComparingTo(new BigDecimal("8.5"));
+        GamePlayer saved = gamePlayerRepository.findById(player.getId()).orElseThrow();
+        assertThat(saved.getSkillLevel()).isEqualTo(4);
+        assertThat(saved.getRating()).isNull();
     }
 
     @Test
-    void 파티장이_아니면_평점을_주거나_볼_수_없다() throws Exception {
+    void 다시_보내면_실력과_평점을_덮어쓰고_평점을_빼면_지운다() throws Exception {
+        Member host = saveMember("host");
+        Game game = saveGame(host, GameStatus.FINISHED);
+        GamePlayer player = join(game, saveMember("player"));
+
+        rate(game, host, "[{\"gamePlayerId\":" + player.getId() + ",\"skillLevel\":3,\"rating\":3.0}]")
+                .andExpect(status().isNoContent());
+        rate(game, host, "[{\"gamePlayerId\":" + player.getId() + ",\"skillLevel\":8,\"rating\":8.5}]")
+                .andExpect(status().isNoContent());
+
+        GamePlayer saved = gamePlayerRepository.findById(player.getId()).orElseThrow();
+        assertThat(saved.getSkillLevel()).isEqualTo(8);
+        assertThat(saved.getRating()).isEqualByComparingTo(new BigDecimal("8.5"));
+
+        rate(game, host, "[{\"gamePlayerId\":" + player.getId() + ",\"skillLevel\":6}]")
+                .andExpect(status().isNoContent());
+
+        saved = gamePlayerRepository.findById(player.getId()).orElseThrow();
+        assertThat(saved.getSkillLevel()).isEqualTo(6);
+        assertThat(saved.getRating()).isNull();
+    }
+
+    @Test
+    void 조회하면_경기별_실력이_없는_선수는_회원_실력으로_채워_보여_준다() throws Exception {
+        Member host = saveMember("host");
+        Game game = saveGame(host, GameStatus.FINISHED);
+        Member ranked = saveMember("ranked");
+        ranked.changeSkillLevel(8);
+        GamePlayer byMemberSkill = join(game, memberRepository.saveAndFlush(ranked));
+        GamePlayer withGameSkill = join(game, saveMember("other"));
+        withGameSkill.changeSkillLevel(3);
+        gamePlayerRepository.saveAndFlush(withGameSkill);
+
+        list(game, host)
+                .andExpect(jsonPath("$.players[0].gamePlayerId").value(byMemberSkill.getId()))
+                .andExpect(jsonPath("$.players[0].skillLevel").value(8))
+                .andExpect(jsonPath("$.players[1].skillLevel").value(3));
+    }
+
+    @Test
+    void 파티장이_아니면_평가하거나_볼_수_없다() throws Exception {
         Member host = saveMember("host");
         Member player = saveMember("player");
         Game game = saveGame(host, GameStatus.FINISHED);
         GamePlayer target = join(game, player);
 
-        rate(game, player, "[{\"gamePlayerId\":" + target.getId() + ",\"rating\":9}]")
+        rate(game, player, "[{\"gamePlayerId\":" + target.getId() + ",\"skillLevel\":5,\"rating\":9}]")
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("GAME_403_1"));
         list(game, player)
@@ -118,35 +160,39 @@ class PlayerRatingApiTest {
         mockMvc.perform(get("/games/{gameId}/players/ratings", game.getId()))
                 .andExpect(status().isUnauthorized());
 
-        assertThat(gamePlayerRepository.findById(target.getId()).orElseThrow().getRating()).isNull();
+        GamePlayer saved = gamePlayerRepository.findById(target.getId()).orElseThrow();
+        assertThat(saved.getSkillLevel()).isNull();
+        assertThat(saved.getRating()).isNull();
     }
 
     @Test
-    void 종료되지_않은_경기는_평점을_줄_수_없다() throws Exception {
+    void 종료되지_않은_경기는_평가할_수_없다() throws Exception {
         Member host = saveMember("host");
         for (GameStatus status : new GameStatus[]{GameStatus.RECRUITING, GameStatus.CONFIRMED}) {
             Game game = saveGame(host, status);
             GamePlayer player = join(game, saveMember("player-" + status));
 
-            rate(game, host, "[{\"gamePlayerId\":" + player.getId() + ",\"rating\":5}]")
+            rate(game, host, "[{\"gamePlayerId\":" + player.getId() + ",\"skillLevel\":5,\"rating\":5}]")
                     .andExpect(status().isConflict())
                     .andExpect(jsonPath("$.code").value("GAME_409_6"));
         }
     }
 
     @Test
-    void 파티장_본인에게는_평점을_줄_수_없고_아무것도_반영하지_않는다() throws Exception {
+    void 파티장_본인은_평가할_수_없고_아무것도_반영하지_않는다() throws Exception {
         Member host = saveMember("host");
         Game game = saveGame(host, GameStatus.FINISHED);
         GamePlayer hostPlayer = join(game, host);
         GamePlayer player = join(game, saveMember("player"));
 
-        rate(game, host, "[{\"gamePlayerId\":" + player.getId() + ",\"rating\":6},"
-                + "{\"gamePlayerId\":" + hostPlayer.getId() + ",\"rating\":10}]")
+        rate(game, host, "[{\"gamePlayerId\":" + player.getId() + ",\"skillLevel\":5,\"rating\":6},"
+                + "{\"gamePlayerId\":" + hostPlayer.getId() + ",\"skillLevel\":10,\"rating\":10}]")
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("GAME_400_6"));
 
-        assertThat(gamePlayerRepository.findById(player.getId()).orElseThrow().getRating()).isNull();
+        GamePlayer saved = gamePlayerRepository.findById(player.getId()).orElseThrow();
+        assertThat(saved.getSkillLevel()).isNull();
+        assertThat(saved.getRating()).isNull();
     }
 
     @Test
@@ -156,12 +202,29 @@ class PlayerRatingApiTest {
         GamePlayer player = join(game, saveMember("player"));
 
         for (String rating : new String[]{"0.5", "10.5", "7.3", "7.25", "0"}) {
-            rate(game, host, "[{\"gamePlayerId\":" + player.getId() + ",\"rating\":" + rating + "}]")
+            rate(game, host, "[{\"gamePlayerId\":" + player.getId() + ",\"skillLevel\":5,\"rating\":" + rating + "}]")
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value("GAME_400_5"));
         }
         for (String rating : new String[]{"1", "1.0", "5.5", "10.0"}) {
-            rate(game, host, "[{\"gamePlayerId\":" + player.getId() + ",\"rating\":" + rating + "}]")
+            rate(game, host, "[{\"gamePlayerId\":" + player.getId() + ",\"skillLevel\":5,\"rating\":" + rating + "}]")
+                    .andExpect(status().isNoContent());
+        }
+    }
+
+    @Test
+    void 실력은_필수이고_1에서_10_사이여야_한다() throws Exception {
+        Member host = saveMember("host");
+        Game game = saveGame(host, GameStatus.FINISHED);
+        GamePlayer player = join(game, saveMember("player"));
+
+        for (String skillLevel : new String[]{"", ",\"skillLevel\":0", ",\"skillLevel\":11", ",\"skillLevel\":null"}) {
+            rate(game, host, "[{\"gamePlayerId\":" + player.getId() + skillLevel + ",\"rating\":5}]")
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("GLOBAL_400_1"));
+        }
+        for (String skillLevel : new String[]{"1", "10"}) {
+            rate(game, host, "[{\"gamePlayerId\":" + player.getId() + ",\"skillLevel\":" + skillLevel + "}]")
                     .andExpect(status().isNoContent());
         }
     }
@@ -177,30 +240,31 @@ class PlayerRatingApiTest {
         rate(game, host, "[]")
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("GLOBAL_400_1"));
-        rate(game, host, "[{\"gamePlayerId\":" + player.getId() + "}]")
+        rate(game, host, "[{\"skillLevel\":5}]")
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("GLOBAL_400_1"));
-        rate(game, host, "[{\"gamePlayerId\":" + player.getId() + ",\"rating\":5},"
-                + "{\"gamePlayerId\":" + player.getId() + ",\"rating\":6}]")
+        rate(game, host, "[{\"gamePlayerId\":" + player.getId() + ",\"skillLevel\":5},"
+                + "{\"gamePlayerId\":" + player.getId() + ",\"skillLevel\":6}]")
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("GAME_400_1"));
-        rate(game, host, "[{\"gamePlayerId\":" + outsider.getId() + ",\"rating\":5}]")
+        rate(game, host, "[{\"gamePlayerId\":" + outsider.getId() + ",\"skillLevel\":5}]")
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("GAME_404_2"));
     }
 
     @Test
-    void 비회원_선수에게도_평점을_줄_수_있다() throws Exception {
+    void 비회원_선수도_평가할_수_있다() throws Exception {
         Member host = saveMember("host");
         Game game = saveGame(host, GameStatus.FINISHED);
         GamePlayer guest = gamePlayerRepository.saveAndFlush(new GamePlayer(game, null, "게스트", LocalDateTime.now()));
 
-        rate(game, host, "[{\"gamePlayerId\":" + guest.getId() + ",\"rating\":6.5}]")
+        rate(game, host, "[{\"gamePlayerId\":" + guest.getId() + ",\"skillLevel\":6,\"rating\":6.5}]")
                 .andExpect(status().isNoContent());
 
         list(game, host)
                 .andExpect(jsonPath("$.players[0].memberId").isEmpty())
                 .andExpect(jsonPath("$.players[0].name").value("게스트"))
+                .andExpect(jsonPath("$.players[0].skillLevel").value(6))
                 .andExpect(jsonPath("$.players[0].rating").value(6.5));
     }
 

@@ -31,6 +31,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * 회원 평점(D-38, D-41): 종료된 경기에서 파티장에게 받은 경기 후 평점의 평균이고, 그런 경기가 2개 이상일 때부터 나온다.
+ * 경기 후 평가에서 평점은 선택이라(D-43) 평점을 빼고 평가한 경기는 세지 않는다.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -110,6 +111,35 @@ class MemberRatingApiTest {
     }
 
     @Test
+    void 평점을_빼고_평가한_경기는_평점을_받은_경기로_세지_않는다() throws Exception {
+        Member host = saveMember("host");
+        Member player = saveMember("player");
+
+        rate(join(saveFinishedGame(host), player), host, "8");
+        rate(join(saveFinishedGame(host), player), host, null);
+        // 평가는 두 경기지만 평점은 한 경기뿐이다
+        myRating(player).andExpect(jsonPath("$.rating").isEmpty());
+
+        rate(join(saveFinishedGame(host), player), host, "6");
+        // (8 + 6) / 2 = 7
+        myRating(player).andExpect(jsonPath("$.rating").value(7.0));
+    }
+
+    @Test
+    void 이미_준_평점을_빼고_다시_보내면_회원_평점에서도_빠진다() throws Exception {
+        Member host = saveMember("host");
+        Member player = saveMember("player");
+
+        rate(join(saveFinishedGame(host), player), host, "4");
+        GamePlayer second = join(saveFinishedGame(host), player);
+        rate(second, host, "6");
+        myRating(player).andExpect(jsonPath("$.rating").value(5.0));
+
+        rate(second, host, null);
+        myRating(player).andExpect(jsonPath("$.rating").isEmpty());
+    }
+
+    @Test
     void 경기_전_실력은_회원_평점에_쓰지_않는다() throws Exception {
         Member host = saveMember("host");
         Member player = saveMember("player");
@@ -131,11 +161,14 @@ class MemberRatingApiTest {
                 .andExpect(status().isOk());
     }
 
+    // 실력은 필수라 함께 보낸다. rating이 null이면 평점을 빼고 보낸다
     private void rate(GamePlayer player, Member host, String rating) throws Exception {
+        String ratingField = rating == null ? "" : ",\"rating\":" + rating;
         mockMvc.perform(patch("/games/{gameId}/players/ratings", player.getGame().getId())
                         .header("Authorization", token(host))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"players\":[{\"gamePlayerId\":" + player.getId() + ",\"rating\":" + rating + "}]}"))
+                        .content("{\"players\":[{\"gamePlayerId\":" + player.getId() + ",\"skillLevel\":5"
+                                + ratingField + "}]}"))
                 .andExpect(status().isNoContent());
     }
 

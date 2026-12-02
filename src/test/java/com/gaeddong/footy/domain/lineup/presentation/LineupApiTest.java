@@ -394,16 +394,29 @@ class LineupApiTest {
     }
 
     @Test
-    void 실력이_없는_선수가_있으면_409() throws Exception {
+    void 경기별_실력이_없어도_팀을_짜고_회원_실력이_있으면_그_값을_쓴다() throws Exception {
         Member host = saveMember("host");
         Game game = saveGame(host);
-        savePlayer(game, host, 0, 6);
-        savePlayer(game, saveMember("p1"), 1, null);
+        GamePlayer hostPlayer = savePlayer(game, host, 0, 6);
+        Member ranked = saveMember("ranked");
+        ranked.changeSkillLevel(8);
+        GamePlayer byMemberSkill = savePlayer(game, memberRepository.saveAndFlush(ranked), 1, null);
+        GamePlayer unranked = savePlayer(game, saveMember("unranked"), 2, null);
 
+        // 8(회원 실력) → A, 6(host) → B, 언랭크는 맨 뒤라 A. 언랭크는 합계에 넣지 않는다
         createLineup(host, game.getId())
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("LINEUP_409_2"));
-        assertThat(lineupRepository.existsByGameId(game.getId())).isFalse();
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.teams[0].totalSkill").value(8))
+                .andExpect(jsonPath("$.teams[0].members[0].gamePlayerId").value(byMemberSkill.getId()))
+                .andExpect(jsonPath("$.teams[0].members[0].skillLevel").value(8))
+                .andExpect(jsonPath("$.teams[0].members[1].gamePlayerId").value(unranked.getId()))
+                .andExpect(jsonPath("$.teams[0].members[1].skillLevel").isEmpty())
+                .andExpect(jsonPath("$.teams[1].totalSkill").value(6))
+                .andExpect(jsonPath("$.teams[1].members[0].gamePlayerId").value(hostPlayer.getId()));
+
+        // 팀을 짤 때 쓴 회원 실력은 그 경기의 실력으로 남는다
+        assertThat(gamePlayerRepository.findById(byMemberSkill.getId()).orElseThrow().getSkillLevel()).isEqualTo(8);
+        assertThat(gamePlayerRepository.findById(unranked.getId()).orElseThrow().getSkillLevel()).isNull();
     }
 
     @Test
