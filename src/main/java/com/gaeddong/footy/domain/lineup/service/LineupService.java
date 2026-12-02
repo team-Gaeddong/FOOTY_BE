@@ -29,6 +29,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -53,6 +54,8 @@ public class LineupService {
      * 실력 점수가 높은 선수부터 두 팀에 한 명씩 번갈아 배정한다(#40).
      * 실력이 같으면 먼저 참여한 선수가 앞선다. 배정 포지션은 1순위 희망 포지션이고, 없으면 FW다.
      * 최대 인원을 넘는 뒤쪽 선수는 후보로 지정하고, 팀에는 배정하되 실력 합계에서 뺀다(#42).
+     * 경기별 실력이 없는 선수는 회원 실력을 그 경기의 실력으로 복사해 쓰고, 그것도 없는 언랭크 선수는
+     * 실력이 있는 선수 뒤에 참여 순으로 붙여 같은 방식으로 배정하되 실력 합계에 넣지 않는다(D-43).
      */
     @Transactional
     public LineupDetail create(Long requesterId, Long gameId) {
@@ -63,6 +66,7 @@ public class LineupService {
         }
 
         List<GamePlayer> players = findAssignablePlayers(gameId);
+        fillSkillFromMembers(players);
         List<GamePlayer> ranked = rankBySkill(players);
         markSubstitutes(ranked, game.getMaxPlayers());
         List<List<GamePlayer>> rosters = dealInTurn(ranked);
@@ -200,22 +204,30 @@ public class LineupService {
         return targetTeams;
     }
 
-    // 참여 순으로 가져온다. 선수가 팀 수보다 적거나 실력이 비어 있는 선수가 있으면 팀을 짤 수 없다
+    // 참여 순으로 회원과 함께 가져온다(회원 실력을 쓰므로). 선수가 팀 수보다 적으면 팀을 짤 수 없다
     private List<GamePlayer> findAssignablePlayers(Long gameId) {
-        List<GamePlayer> players = gamePlayerRepository.findAllByGameIdOrderByJoinedAtAscIdAsc(gameId);
+        List<GamePlayer> players = gamePlayerRepository.findWithMemberByGameIdOrderByJoinedAtAscIdAsc(gameId);
         if (players.size() < TEAM_NAMES.size()) {
             throw new FootyException(LineupErrorCode.NOT_ENOUGH_PLAYERS);
-        }
-        if (players.stream().anyMatch(player -> player.getSkillLevel() == null)) {
-            throw new FootyException(LineupErrorCode.UNRATED_PLAYER_EXISTS);
         }
         return players;
     }
 
-    // 정렬은 안정적이라 실력이 같으면 참여 순서가 유지된다
+    // 팀을 짤 때 쓴 실력을 경기에 남겨 라인업 조회·팀 합계 재계산이 같은 값을 쓰게 한다(D-43)
+    private void fillSkillFromMembers(List<GamePlayer> players) {
+        for (GamePlayer player : players) {
+            Integer skillLevel = player.effectiveSkillLevel();
+            if (player.getSkillLevel() == null && skillLevel != null) {
+                player.changeSkillLevel(skillLevel);
+            }
+        }
+    }
+
+    // 정렬은 안정적이라 실력이 같으면 참여 순서가 유지된다. 언랭크(실력 없음)는 맨 뒤에 참여 순으로 붙는다
     private List<GamePlayer> rankBySkill(List<GamePlayer> playersInJoinOrder) {
         return playersInJoinOrder.stream()
-                .sorted(Comparator.comparing(GamePlayer::getSkillLevel).reversed())
+                .sorted(Comparator.comparing(GamePlayer::getSkillLevel,
+                        Comparator.nullsLast(Comparator.reverseOrder())))
                 .toList();
     }
 
@@ -253,11 +265,13 @@ public class LineupService {
         return new TeamDetail(team, members);
     }
 
-    // 후보는 팀 실력 합계에서 뺀다(D-22)
+    // 후보(D-22)와 언랭크(D-43)는 팀 실력 합계에서 뺀다
     private int sumStarterSkill(List<GamePlayer> roster) {
         return roster.stream()
                 .filter(player -> !player.isSubstitute())
-                .mapToInt(GamePlayer::getSkillLevel)
+                .map(GamePlayer::getSkillLevel)
+                .filter(Objects::nonNull)
+                .mapToInt(Integer::intValue)
                 .sum();
     }
 
