@@ -16,7 +16,8 @@ public record ListGamePlayersResponse(List<GamePlayerResponse> players) {
     }
 
     /**
-     * skillLevel은 파티장이 조회할 때만 값이 있다. rating(회원 평점)은 파티장·참가자에게만 주고,
+     * skillLevel은 파티장이 조회할 때만 값이 있고, 이 경기의 실력이 없으면 회원 실력, 둘 다 없으면 null(언랭크)이다(D-43).
+     * rating(회원 평점)은 파티장·참가자에게만 주고,
      * 비회원 선수나 평점이 없는 회원은 null이다(D-42).
      */
     public record GamePlayerResponse(
