@@ -26,12 +26,12 @@ import com.gaeddong.footy.domain.game.service.PlayerJoinService.JoinedPlayer;
 import com.gaeddong.footy.domain.game.service.PlayerListService;
 import com.gaeddong.footy.domain.game.service.PlayerPositionService;
 import com.gaeddong.footy.domain.game.service.PlayerRatingService;
+import com.gaeddong.footy.domain.game.service.PlayerRatingService.PostGameEvaluation;
 import com.gaeddong.footy.domain.game.service.RematchGameService;
 import com.gaeddong.footy.global.error.FootyException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
-import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -86,7 +86,7 @@ public class GameFacade {
     }
 
     public void updateRatings(Long memberId, Long gameId, UpdatePlayerRatingsRequest request) {
-        playerRatingService.rate(memberId, gameId, toRatingsByPlayerId(request));
+        playerRatingService.rate(memberId, gameId, toEvaluationsByPlayerId(request));
     }
 
     public ListPlayerRatingsResponse listRatings(Long memberId, Long gameId) {
@@ -111,15 +111,16 @@ public class GameFacade {
         return ListGamePlayersResponse.from(playerListService.list(memberId, gameId));
     }
 
-    // 같은 선수가 두 번 오면 어느 평점을 쓸지 알 수 없으므로 거부한다
-    private Map<Long, BigDecimal> toRatingsByPlayerId(UpdatePlayerRatingsRequest request) {
-        Map<Long, BigDecimal> ratings = new HashMap<>();
+    // 같은 선수가 두 번 오면 어느 평가를 쓸지 알 수 없으므로 거부한다
+    private Map<Long, PostGameEvaluation> toEvaluationsByPlayerId(UpdatePlayerRatingsRequest request) {
+        Map<Long, PostGameEvaluation> evaluations = new HashMap<>();
         for (UpdatePlayerRatingsRequest.PlayerRating player : request.players()) {
-            if (ratings.put(player.gamePlayerId(), player.rating()) != null) {
+            PostGameEvaluation evaluation = new PostGameEvaluation(player.skillLevel(), player.rating());
+            if (evaluations.put(player.gamePlayerId(), evaluation) != null) {
                 throw new FootyException(GameErrorCode.DUPLICATE_GAME_PLAYER);
             }
         }
-        return ratings;
+        return evaluations;
     }
 
     // 같은 선수가 두 번 오면 어느 점수를 쓸지 알 수 없으므로 거부한다

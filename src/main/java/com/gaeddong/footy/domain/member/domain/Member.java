@@ -57,6 +57,10 @@ public class Member {
     @Column(name = "rating", nullable = false, precision = 5, scale = 2)
     private BigDecimal rating = BigDecimal.ZERO;
 
+    // 실력(D-43). 종료된 경기에서 받은 경기별 실력의 평균(반올림)이고, 아직 없으면 NULL(언랭크)이다
+    @Column(name = "skill_level")
+    private Integer skillLevel;
+
     @Builder.Default
     @Column(name = "is_deleted", nullable = false)
     private boolean deleted = false;
@@ -89,6 +93,11 @@ public class Member {
 
     public void clearRating() {
         this.rating = BigDecimal.ZERO;
+    }
+
+    // null이면 언랭크로 되돌린다
+    public void changeSkillLevel(Integer skillLevel) {
+        this.skillLevel = skillLevel;
     }
 
     public void completeOnboarding(String nickname) {

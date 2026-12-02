@@ -15,7 +15,7 @@ public interface GamePlayerRepository extends JpaRepository<GamePlayer, Long> {
 
     List<GamePlayer> findAllByGameIdOrderByJoinedAtAscIdAsc(Long gameId);
 
-    // 선수 목록에서 회원 평점을 함께 보여 주므로 회원을 같이 읽는다
+    // 회원 평점·실력을 함께 쓰는 곳(선수 목록, 팀 짜기, 경기 후 평가 조회)에서 회원을 같이 읽는다
     @EntityGraph(attributePaths = "member")
     List<GamePlayer> findWithMemberByGameIdOrderByJoinedAtAscIdAsc(Long gameId);
 
@@ -48,6 +48,25 @@ public interface GamePlayerRepository extends JpaRepository<GamePlayer, Long> {
             group by p.member.id
             """)
     List<RatingSummary> summarizeRatings(Collection<Long> memberIds);
+
+    // 회원별로 종료된 경기에서 받은 경기별 실력의 평균. 실력이 있는 종료 경기가 없는 회원은 결과에 나오지 않는다
+    @Query("""
+            select p.member.id as memberId, avg(p.skillLevel) as average
+            from GamePlayer p
+            where p.member.id in :memberIds
+              and p.skillLevel is not null
+              and p.game.status = com.gaeddong.footy.domain.game.domain.GameStatus.FINISHED
+              and p.game.deleted = false
+            group by p.member.id
+            """)
+    List<SkillSummary> summarizeSkills(Collection<Long> memberIds);
+
+    interface SkillSummary {
+
+        Long getMemberId();
+
+        Double getAverage();
+    }
 
     interface RatingSummary {
 
