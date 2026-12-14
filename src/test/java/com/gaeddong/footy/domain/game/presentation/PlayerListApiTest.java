@@ -122,6 +122,27 @@ class PlayerListApiTest {
     }
 
     @Test
+    void 경기별_실력이_없으면_회원_실력을_보여_주고_둘_다_없으면_null() throws Exception {
+        Member host = saveMember("host@example.com", "google-host", "파티장");
+        Member ranked = saveMember("ranked@example.com", "google-ranked", "랭크");
+        ranked.changeSkillLevel(7);
+        memberRepository.saveAndFlush(ranked);
+        Member unranked = saveMember("unranked@example.com", "google-unranked", "언랭크");
+        Game game = saveGame(host);
+        LocalDateTime joinedAt = LocalDateTime.of(2026, 10, 29, 12, 0);
+        savePlayer(game, ranked, joinedAt, null);
+        savePlayer(game, unranked, joinedAt.plusMinutes(1), null);
+
+        getPlayers(host, game.getId())
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.players[0].skillLevel").value(7))
+                .andExpect(jsonPath("$.players[1].skillLevel").isEmpty());
+        // 회원 실력도 파티장에게만 보인다(D-20)
+        getPlayers(ranked, game.getId())
+                .andExpect(jsonPath("$.players[0].skillLevel").isEmpty());
+    }
+
+    @Test
     void 파티장이_아닌_회원이_조회하면_실력은_null() throws Exception {
         Member host = saveMember("host@example.com", "google-host", "파티장");
         Member viewer = saveMember("viewer@example.com", "google-viewer", "구경꾼");

@@ -45,7 +45,7 @@ public class GamePlayer {
     @Column(name = "name", nullable = false, length = 30)
     private String name;
 
-    // 경기 전 실력(팀 짜기용). 파티장 평가 전에는 NULL
+    // 이 경기의 실력(팀 짜기용). 경기 전 입력, 팀 짜기 때 복사한 회원 실력, 경기 후 입력 순으로 덮인다(D-43). 없으면 NULL
     @Column(name = "skill_level")
     private Integer skillLevel;
 
@@ -67,10 +67,22 @@ public class GamePlayer {
         this.joinedAt = joinedAt;
     }
 
+    /**
+     * 팀 짜기에 쓰는 실력이다. 경기별 실력이 없으면 회원 실력을 쓰고, 둘 다 없으면 NULL(언랭크)이다(D-43).
+     * 회원 실력을 읽으므로 회원을 함께 조회한 선수에게 부른다.
+     */
+    public Integer effectiveSkillLevel() {
+        if (skillLevel != null || member == null) {
+            return skillLevel;
+        }
+        return member.getSkillLevel();
+    }
+
     public void changeSkillLevel(int skillLevel) {
         this.skillLevel = skillLevel;
     }
 
+    // null이면 평점을 지운다(경기 후 평점은 선택, D-41)
     public void changeRating(BigDecimal rating) {
         this.rating = rating;
     }

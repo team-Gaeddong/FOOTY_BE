@@ -26,6 +26,7 @@ public class PlayerListService {
 
     /**
      * 경기 참가 선수를 참여 순으로 조회한다. 로그인한 회원 누구나 볼 수 있고, 실력은 파티장에게만 보인다(D-20).
+     * 실력은 이 경기의 실력, 없으면 회원 실력이고 둘 다 없으면 null(언랭크)이다(D-43).
      * 회원 평점은 파티장과 그 경기 참가자에게만 보인다(D-42).
      */
     @Transactional(readOnly = true)
@@ -44,7 +45,7 @@ public class PlayerListService {
                 .map(player -> new ListedPlayer(
                         player,
                         positionsByPlayerId.getOrDefault(player.getId(), List.of()),
-                        skillVisible ? player.getSkillLevel() : null,
+                        skillVisible ? player.effectiveSkillLevel() : null,
                         ratingVisible ? ratingOf(player) : null))
                 .toList();
     }

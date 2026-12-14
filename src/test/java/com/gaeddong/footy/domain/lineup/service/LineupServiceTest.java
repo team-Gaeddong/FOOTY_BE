@@ -109,6 +109,18 @@ class LineupServiceTest {
         return player;
     }
 
+    // 회원 실력(D-43)이 있는 회원 선수
+    private static GamePlayer memberPlayer(Game game, Long id, Integer skillLevel, Integer memberSkillLevel) {
+        Member member = member(100L + id);
+        member.changeSkillLevel(memberSkillLevel);
+        GamePlayer player = new GamePlayer(game, member, member.getNickname(), NOW.plusMinutes(id));
+        ReflectionTestUtils.setField(player, "id", id);
+        if (skillLevel != null) {
+            player.changeSkillLevel(skillLevel);
+        }
+        return player;
+    }
+
     private static PlayerPosition position(GamePlayer player, Position position, int priority) {
         return PlayerPosition.builder().gamePlayer(player).position(position).priority(priority).build();
     }
@@ -116,7 +128,7 @@ class LineupServiceTest {
     private void givenGame(Game game, List<GamePlayer> players) {
         when(gameRepository.findById(GAME_ID)).thenReturn(Optional.of(game));
         when(lineupRepository.existsByGameId(GAME_ID)).thenReturn(false);
-        when(gamePlayerRepository.findAllByGameIdOrderByJoinedAtAscIdAsc(GAME_ID)).thenReturn(players);
+        when(gamePlayerRepository.findWithMemberByGameIdOrderByJoinedAtAscIdAsc(GAME_ID)).thenReturn(players);
     }
 
     private void givenSavesPassThrough() {
@@ -309,13 +321,66 @@ class LineupServiceTest {
     }
 
     @Test
-    void 실력이_없는_선수가_있으면_UNRATED_PLAYER_EXISTS() {
+    void 언랭크_선수는_실력이_있는_선수_뒤에_참여_순으로_번갈아_배정하고_합계에서_뺀다() {
         Game game = game();
-        givenGame(game, List.of(player(game, 1L, 5), player(game, 2L, null)));
+        GamePlayer p1 = player(game, 1L, null);
+        GamePlayer p2 = player(game, 2L, 6);
+        GamePlayer p3 = player(game, 3L, null);
+        GamePlayer p4 = player(game, 4L, 8);
+        givenGame(game, List.of(p1, p2, p3, p4));
+        when(playerPositionRepository.findAllByGamePlayerIdInOrderByPriorityAsc(anyList())).thenReturn(List.of());
+        givenSavesPassThrough();
 
-        assertThatThrownBy(() -> lineupService.create(HOST_ID, GAME_ID))
-                .hasFieldOrPropertyWithValue("errorCode", LineupErrorCode.UNRATED_PLAYER_EXISTS);
-        verify(lineupRepository, never()).save(any());
+        LineupDetail created = lineupService.create(HOST_ID, GAME_ID);
+
+        // 8(p4) → A, 6(p2) → B, 언랭크 p1 → A, 언랭크 p3 → B
+        assertThat(created.teams().get(0).members())
+                .extracting(member -> member.getGamePlayer().getId())
+                .containsExactly(4L, 1L);
+        assertThat(created.teams().get(0).team().getTotalSkill()).isEqualTo(8);
+        assertThat(created.teams().get(1).members())
+                .extracting(member -> member.getGamePlayer().getId())
+                .containsExactly(2L, 3L);
+        assertThat(created.teams().get(1).team().getTotalSkill()).isEqualTo(6);
+        assertThat(p1.getSkillLevel()).isNull();
+    }
+
+    @Test
+    void 최대_인원을_넘으면_언랭크_선수부터_후보가_된다() {
+        Game game = game(2);
+        GamePlayer unranked = player(game, 1L, null);
+        GamePlayer low = player(game, 2L, 3);
+        GamePlayer high = player(game, 3L, 9);
+        givenGame(game, List.of(unranked, low, high));
+        when(playerPositionRepository.findAllByGamePlayerIdInOrderByPriorityAsc(anyList())).thenReturn(List.of());
+        givenSavesPassThrough();
+
+        lineupService.create(HOST_ID, GAME_ID);
+
+        assertThat(List.of(high, low)).noneMatch(GamePlayer::isSubstitute);
+        assertThat(unranked.isSubstitute()).isTrue();
+    }
+
+    @Test
+    void 경기별_실력이_없으면_회원_실력을_경기별_실력으로_복사해_쓴다() {
+        Game game = game();
+        GamePlayer memberSkillOnly = memberPlayer(game, 1L, null, 9);
+        GamePlayer bothSkills = memberPlayer(game, 2L, 6, 3);
+        GamePlayer gameSkillOnly = player(game, 3L, 5);
+        givenGame(game, List.of(memberSkillOnly, bothSkills, gameSkillOnly));
+        when(playerPositionRepository.findAllByGamePlayerIdInOrderByPriorityAsc(anyList())).thenReturn(List.of());
+        givenSavesPassThrough();
+
+        LineupDetail created = lineupService.create(HOST_ID, GAME_ID);
+
+        // 경기별 값이 회원 값보다 앞선다: 9(회원 값) → A, 6(경기별 값) → B, 5 → A
+        assertThat(created.teams().get(0).members())
+                .extracting(member -> member.getGamePlayer().getId())
+                .containsExactly(1L, 3L);
+        assertThat(created.teams().get(0).team().getTotalSkill()).isEqualTo(14);
+        assertThat(created.teams().get(1).team().getTotalSkill()).isEqualTo(6);
+        assertThat(memberSkillOnly.getSkillLevel()).isEqualTo(9);
+        assertThat(bothSkills.getSkillLevel()).isEqualTo(6);
     }
 
     private Lineup savedLineup(Game game, int version) {
